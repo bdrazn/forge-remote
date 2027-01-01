@@ -1,39 +1,45 @@
-# Forge Remote — supervise your agents from anywhere
+# Forge Remote
 
-The remote layer of the Forge runtime: agents, threads and automations live on your server, and any client you sign in on can see and steer them. Workspaces can be hosted on another machine; hosts can be watched; workers can be spread across the machines you own.
+**Start an investigation in VS Code, let another machine do the work and check the result from a phone.**
 
-> Most Forge source is private. This page is about what the remote layer makes possible — and the rules that keep it safe.
+I built Forge Remote because the device in my hand, the machine with the repository and the machine with enough memory to run a job can be three different computers.
 
-## What it does
+[View the timing study](https://jimpopoola-website.vercel.app/lab/offload) · [Explore the agent runtime](https://github.com/bdrazn/forge-agents) · [See the iOS client](https://github.com/bdrazn/forge-web-ios)
 
-- **Remote agents** — agents are grouped by GitHub repository. Threads, automations, skills, secrets (names only), provider setup and chat all travel with your account, so a phone, a laptop and a desktop see the same agent.
-- **Remote workspaces** — a broker / gateway / protocol layer lets a focused client work inside a folder hosted somewhere else. Requests carry a per-request workspace identity; an API key can only narrow access, never widen it.
-- **Host monitors** — the infrastructure owner can attach an agent to a specific host (VPS, Mac Studio, the home server), put it on a schedule, and get results in the same conversation. Everyone else only sees ordinary repository projects.
-- **Remote workers** — a standalone worker module (`serve(host, tokenFile)`) runs under a user service. Each host gets its own 32-byte random token (stored only as a SHA-256 digest); valid host IDs are a fixed set; work is pulled, never pushed.
-- **Remote companion** — a VS Code Remote session can be paired with Forge and report its connection info, so the runtime knows where the real files live.
-- **Model proxy** — remote Ollama requests forward to the machine that actually holds the model, so a thin client can still use a big local model.
+## How a job finds a machine
 
-## Rules the design enforces
+Consider an agent that needs to compact a snapshot of its saved state while a conversation is still active.
 
-| Rule | Why it matters |
+1. **Identify the workspace.** The request carries its workspace identity. A VS Code Remote companion can report where the working files actually live.
+2. **Choose a worker.** The scheduler weighs CPU load, free memory, network latency and active jobs. Workers on registered hosts poll for work, so a worker machine needs no inbound job listener.
+3. **Keep concurrent runs separate.** A lease coordinates access to each run’s checkout, session and memory. By default two runs can proceed per account while additional work waits.
+4. **Return the result.** The conversation belongs to the account. A user can reopen the thread on another device and review the work.
+
+I exercised snapshot compaction, search and source analysis across a VPS, a Mac Studio and a Linux home server. I tested scheduling and lease behavior with synthetic conversations and disposable data before moving jobs to live hosts.
+
+## When was the extra trip worth it?
+
+| Snapshot compaction | Local path | Worker path |
+| --- | ---: | ---: |
+| Elapsed time | 1,152 ms | **376 ms** |
+| Reported peak memory | 89 MiB | **23 MiB** |
+
+The measured job finished **776 ms sooner**. A busy queue could consume all of that margin. This comparison covers one workload and measures memory on the reported execution paths. Total memory consumption across the machines remains an open question.
+
+For the next benchmark I’d vary snapshot size and queue depth, then separate waiting, transfer and execution time. The result I want is a cutoff for when the scheduler should keep a job local.
+
+## What requires a person
+
+Remote workspace access and host administration carry different permissions. Ordinary users see repository projects. The infrastructure owner can also schedule host monitors and receive their reports in a conversation.
+
+| Host command event | Behavior |
 | --- | --- |
-| Hosts poll; nothing inbound | No listening port, no tunnel, no inbound firewall rule on a machine you own |
-| Ask every time for host commands | One command per approval; 45 s wait, then it expires; switching workspace cancels |
-| 60 s timeout, bounded output | Host commands are non-interactive, return ≤ 32 KB of combined output |
-| Two concurrent runs per account by default | Extra work waits for a free slot instead of stampeding |
-| Per-agent lease, session, memory and checkout | Automations cannot collide with each other or with you |
-| Only the infrastructure owner sees host choices | Host monitors are invisible to normal accounts |
+| A command is requested | A person reviews that individual command. |
+| No decision arrives within 45 seconds | The request expires. Switching workspace also cancels it. |
+| An approved command starts | It runs non-interactively for up to 60 seconds and returns at most 32 KB of combined output. |
 
-## What it measured
+Remote Ollama requests can travel to the machine that holds the model. That lets a lightweight client use a larger model without moving the weights to the device.
 
-- Remote worker jobs complete end to end from the VPS to a paired Mac Studio and to the Linux home server — snapshot compaction, source analysis and search all ran through the pool.
-- Resource-aware worker selection (CPU load, free memory, latency, active jobs) went live, with a 24-hour monitoring pass.
-- The automation scheduler and lease paths were verified with synthetic conversations and disposable data before any live host was touched.
+**Engineering notes** · TypeScript, Node.js, SQLite, server-sent events, Cloudflare and Swift. The broker and worker implementation are private.
 
-## Stack
-
-TypeScript / Node · SQLite · SSE · Cloudflare tunnels · per-host tokens · Swift client
-
-## Status
-
-Active and in daily use across the Forge fleet. Implementation (broker, protocol, worker internals) is private.
+[Forge Home](https://github.com/bdrazn/forge-chrome) · [Memory benchmarks](https://github.com/bdrazn/forge-memory) · [Jimmy Popoola](https://github.com/bdrazn/bdrazn)
